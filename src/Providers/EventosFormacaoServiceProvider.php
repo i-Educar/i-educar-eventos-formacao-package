@@ -95,10 +95,16 @@ class EventosFormacaoServiceProvider extends ServiceProvider
                 'painel' => true,
                 'eventos' => true,
                 'inscricoes' => true,
+                'feira' => true,
                 'presenca' => true,
-                'frequencia' => true,
+                'leitor' => true,
+                'avaliacao' => true,
                 'certificados' => true,
+                'modelos' => true,
                 'portal' => true,
+                'validar' => true,
+                'meus' => true,
+                'graficos' => true,
             ]));
         });
     }

@@ -12,4 +12,9 @@ Route::prefix('eventos-formacao/portal')->group(function (): void {
     Route::post('/presenca/{token}', [PortalEventosController::class, 'salvarPresenca']);
     Route::get('/certificado/{token}', [PortalEventosController::class, 'certificado'])->name('eventos.portal.certificado');
     Route::post('/certificado/{token}', [PortalEventosController::class, 'emitirCertificadoPublico']);
+    Route::get('/avaliacao/{token}', [PortalEventosController::class, 'avaliacao'])->name('eventos.portal.avaliacao');
+    Route::post('/avaliacao/{token}', [PortalEventosController::class, 'salvarAvaliacao']);
+    Route::get('/validar/{codigo?}', [PortalEventosController::class, 'validar'])->name('eventos.portal.validar');
+    Route::get('/meus-certificados', [PortalEventosController::class, 'meusCertificados'])->name('eventos.portal.meus');
+    Route::post('/meus-certificados', [PortalEventosController::class, 'meusCertificadosBuscar']);
 });

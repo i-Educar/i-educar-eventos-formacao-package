@@ -15,10 +15,10 @@
 - [ ] CRUD eventos
 - [ ] Inscrição online
 - [ ] Presença/QR
-- [ ] Certificado
+- [x] Certificado (onda 0.3.0: modelos→PDF→LS→validador→Meus cert. + feira/gráficos/leitor)
 - [ ] Relatórios
 - [ ] Vínculo com servidor (5.1)
-- [ ] Roteiro PoC
+- [x] Roteiro PoC certificados (`docs/onda-certificados/STATUS.md`)
 
 ## Scaffold 2.12 (quando iniciar código)
 

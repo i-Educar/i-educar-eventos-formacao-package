@@ -26,20 +26,26 @@ final class MenuFluxo
                     $item('painel', 'Painel', '/eventos-formacao', 'fa-th-large'),
                     $item('eventos', 'Eventos', '/eventos-formacao/eventos', 'fa-calendar'),
                     $item('inscricoes', 'Inscrições', '/eventos-formacao/inscricoes', 'fa-ticket'),
+                    $item('feira', 'Feira / banca', '/eventos-formacao/feira', 'fa-university'),
                 ]),
             ],
             [
                 'nome' => 'No dia',
                 'itens' => $filtrar([
                     $item('presenca', 'Presença', '/eventos-formacao/presenca', 'fa-check-square-o'),
+                    $item('leitor', 'Leitor de barras', '/eventos-formacao/leitor', 'fa-barcode'),
+                    $item('avaliacao', 'Avaliação', '/eventos-formacao/avaliacao', 'fa-list-alt'),
                     $item('certificados', 'Certificados', '/eventos-formacao/certificados', 'fa-certificate'),
+                    $item('modelos', 'Modelos', '/eventos-formacao/modelos', 'fa-file-text-o'),
                 ]),
             ],
             [
                 'nome' => 'Público',
                 'itens' => $filtrar([
                     $item('portal', 'Portal externo', '/eventos-formacao/portal', 'fa-external-link'),
-                    $item('frequencia', 'Frequência', '/eventos-formacao/presenca', 'fa-bar-chart'),
+                    $item('validar', 'Validar certificado', '/eventos-formacao/portal/validar', 'fa-qrcode'),
+                    $item('meus', 'Meus certificados', '/eventos-formacao/portal/meus-certificados', 'fa-id-card-o'),
+                    $item('graficos', 'Certificações (ano)', '/eventos-formacao/graficos', 'fa-bar-chart'),
                 ]),
             ],
         ], static fn (array $g): bool => $g['itens'] !== []));

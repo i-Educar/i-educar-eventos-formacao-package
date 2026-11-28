@@ -3,7 +3,12 @@
 
 @section('conteudo')
     <h1>Eventos com inscrição aberta</h1>
-    <p class="lead">Participe dos eventos liberados para o público externo. Depois use o mesmo portal para marcar presença e emitir certificado.</p>
+    <p class="lead">Participe dos eventos liberados para o público externo. Depois use o mesmo portal para marcar presença, avaliar e emitir certificado.</p>
+    <p class="meta-linha" style="margin:0 0 14px">
+        <a href="{{ url('/eventos-formacao/portal/meus-certificados') }}"><i class="fa fa-id-card-o"></i> Meus certificados</a>
+        ·
+        <a href="{{ url('/eventos-formacao/portal/validar') }}"><i class="fa fa-qrcode"></i> Validar certificado</a>
+    </p>
 
     <section class="cartao">
         <h2><i class="fa fa-calendar"></i> Disponíveis agora</h2>

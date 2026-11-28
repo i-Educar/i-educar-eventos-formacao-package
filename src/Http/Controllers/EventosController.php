@@ -2,7 +2,13 @@
 
 namespace iEducar\Packages\BuritiEventosFormacao\Http\Controllers;
 
-use iEducar\Packages\BuritiEventosFormacao\Services\CertificadoPresenca;
+use iEducar\Packages\BuritiEventosFormacao\Services\AvaliacaoEvento;
+use iEducar\Packages\BuritiEventosFormacao\Services\CertificacoesResumo;
+use iEducar\Packages\BuritiEventosFormacao\Services\CertificadoEmissor;
+use iEducar\Packages\BuritiEventosFormacao\Services\CertificadoModelo;
+use iEducar\Packages\BuritiEventosFormacao\Services\CertificadoNotificacao;
+use iEducar\Packages\BuritiEventosFormacao\Services\FeiraTrabalho;
+use iEducar\Packages\BuritiEventosFormacao\Services\PresencaCodigoBarras;
 use iEducar\Packages\BuritiEventosFormacao\Services\EventoInscricao;
 use iEducar\Packages\BuritiEventosFormacao\Support\EventoPublico;
 use iEducar\Packages\BuritiEventosFormacao\Support\PocRegistro;
@@ -37,9 +43,10 @@ class EventosController extends Controller
             ],
             'atalhos' => [
                 ['rotulo' => 'Novo evento', 'url' => '/eventos-formacao/eventos', 'icone' => 'fa-plus', 'meta' => 'Cadastro e portal'],
-                ['rotulo' => 'Inscrições', 'url' => '/eventos-formacao/inscricoes', 'icone' => 'fa-ticket', 'meta' => 'Internas e externas'],
-                ['rotulo' => 'Presença', 'url' => '/eventos-formacao/presenca', 'icone' => 'fa-check', 'meta' => 'Check-in / frequência'],
-                ['rotulo' => 'Certificados', 'url' => '/eventos-formacao/certificados', 'icone' => 'fa-certificate', 'meta' => 'Emissão'],
+                ['rotulo' => 'Leitor de barras', 'url' => '/eventos-formacao/leitor', 'icone' => 'fa-barcode', 'meta' => 'Entrada / saída'],
+                ['rotulo' => 'Certificados', 'url' => '/eventos-formacao/certificados', 'icone' => 'fa-certificate', 'meta' => 'Emissão + lote'],
+                ['rotulo' => 'Feira / banca', 'url' => '/eventos-formacao/feira', 'icone' => 'fa-university', 'meta' => 'Trabalhos'],
+                ['rotulo' => 'Gráficos', 'url' => '/eventos-formacao/graficos', 'icone' => 'fa-bar-chart', 'meta' => 'Certificações/ano'],
                 ['rotulo' => 'Portal público', 'url' => '/eventos-formacao/portal', 'icone' => 'fa-external-link', 'meta' => 'Sem login'],
             ],
             'destaques' => [
@@ -48,7 +55,7 @@ class EventosController extends Controller
                     'meta' => $inscritos.' inscrição(ões) · '.count($certs).' certificado(s)',
                     'icone' => 'fa-calendar',
                     'tom' => 'var(--cor)',
-                    'corpo' => 'Marque «aceitar inscrições externas» para gerar páginas públicas de inscrição, presença e certificado.',
+                    'corpo' => 'Pipeline: presença → avaliação → certificado (PDF + LibreSign) → validação pública.',
                 ],
             ],
             'analise' => array_map(static function (array $e): array {
@@ -65,7 +72,7 @@ class EventosController extends Controller
             }, array_slice($eventos, 0, 6)),
             'analiseTitulo' => 'Últimos eventos',
             'fluxoTitulo' => 'Fluxo do módulo',
-            'resumo' => 'Cadastre o evento → libere inscrição (interna e/ou externa) → presença → certificados.',
+            'resumo' => 'Cadastre → inscrição → presença/leitor → avaliação → certificados (PDF/LibreSign) → validar.',
         ]);
     }
 
@@ -133,6 +140,13 @@ class EventosController extends Controller
             'publico' => 'nullable|in:servidor,externo,ambos',
             'inscricao_externa' => 'nullable|boolean',
             'certificado' => 'nullable|boolean',
+            'programa' => 'nullable|string|max:500',
+            'ministrantes' => 'nullable|string|max:500',
+            'programacao' => 'nullable|string|max:2000',
+            'certificado_modelo' => 'nullable|string|max:8000',
+            'certificado_exige_conclusao' => 'nullable|boolean',
+            'certificado_exige_avaliacao' => 'nullable|boolean',
+            'notificar_comunidade' => 'nullable|boolean',
         ]);
 
         $titulo = (string) $dados['titulo'];
@@ -150,13 +164,25 @@ class EventosController extends Controller
             'inscricao_externa' => $externa,
             'publico_token' => $externa ? EventoPublico::tokenNovo() : null,
             'certificado' => $request->boolean('certificado', true),
+            'programa' => $dados['programa'] ?? null,
+            'ministrantes' => $dados['ministrantes'] ?? null,
+            'programacao' => $dados['programacao'] ?? null,
+            'certificado_modelo' => $dados['certificado_modelo'] ?? null,
+            'certificado_exige_conclusao' => $request->boolean('certificado_exige_conclusao', true),
+            'certificado_exige_avaliacao' => $request->boolean('certificado_exige_avaliacao', true),
+            'certificado_palestrante_exige_avaliacao' => true,
+            'imprimir_programa_ministrante' => true,
         ];
 
-        PocRegistro::salvar('evento', $titulo, $payload['local'], $payload);
+        $id = PocRegistro::salvar('evento', $titulo, $payload['local'], $payload);
 
         $msg = 'Evento cadastrado.';
         if ($externa) {
-            $msg .= ' Portal externo liberado (inscrição, presença e certificado).';
+            $msg .= ' Portal externo liberado.';
+        }
+        if ($request->boolean('notificar_comunidade')) {
+            CertificadoNotificacao::eventoComunidade($titulo, $id);
+            $msg .= ' Comunidade notificada.';
         }
 
         return redirect('/eventos-formacao/eventos')->with('ok', $msg);
@@ -240,12 +266,13 @@ class EventosController extends Controller
         }
 
         $pct = (float) $dados['percentual'];
+        $min = (float) config('eventos.frequencia_minima_certificado', 75);
         PocRegistro::salvar('presenca', $insc['titulo'], $insc['payload']['evento'] ?? null, [
             'inscricao_id' => (int) $insc['id'],
             'evento_id' => (int) ($insc['payload']['evento_id'] ?? 0),
             'evento' => $insc['payload']['evento'] ?? null,
             'percentual' => $pct,
-            'situacao' => $dados['situacao'] ?? ($pct >= 75 ? 'presente' : 'parcial'),
+            'situacao' => $dados['situacao'] ?? ($pct >= $min ? 'presente' : 'parcial'),
         ]);
 
         return redirect('/eventos-formacao/presenca')->with('ok', 'Presença lançada.');
@@ -259,6 +286,8 @@ class EventosController extends Controller
             'minimo' => $min,
             'presencas' => PocRegistro::listar('presenca'),
             'registros' => PocRegistro::listar('certificado'),
+            'tags' => CertificadoModelo::tagsDisponiveis(),
+            'libresign' => class_exists(\iEducar\Packages\BuritiAssinaturaDigital\Services\AssinaturaOrquestrador::class),
         ]);
     }
 
@@ -266,31 +295,328 @@ class EventosController extends Controller
     {
         $dados = $request->validate([
             'presenca_id' => 'required|integer',
+            'signer_email' => 'nullable|email|max:120',
+            'signer_nome' => 'nullable|string|max:120',
+            'signer_cargo' => 'nullable|string|max:120',
+            'enviar_libresign' => 'nullable|boolean',
         ]);
         $pres = PocRegistro::buscar((int) $dados['presenca_id']);
         if ($pres === null || $pres['tipo'] !== 'presenca') {
             return back()->with('erro', 'Presença não encontrada.');
         }
-
-        $pct = (float) ($pres['payload']['percentual'] ?? 0);
-        $min = (float) config('eventos.frequencia_minima_certificado', 75);
-        if (! CertificadoPresenca::elegivel($pct, $min)) {
-            return back()->with('erro', "Frequência {$pct}% abaixo do mínimo {$min}%.");
+        $evento = PocRegistro::buscar((int) ($pres['payload']['evento_id'] ?? 0));
+        if ($evento === null || $evento['tipo'] !== 'evento') {
+            return back()->with('erro', 'Evento não encontrado.');
+        }
+        $insc = null;
+        $inscId = (int) ($pres['payload']['inscricao_id'] ?? 0);
+        if ($inscId > 0) {
+            $insc = PocRegistro::buscar($inscId);
         }
 
-        $eventoId = (int) ($pres['payload']['evento_id'] ?? 0);
-        $pessoaId = (int) ($pres['payload']['inscricao_id'] ?? 0);
-        $codigo = CertificadoPresenca::codigo($eventoId, $pessoaId);
+        $signers = [];
+        if (! empty($dados['signer_email'])) {
+            $signers[] = [
+                'email' => $dados['signer_email'],
+                'displayName' => $dados['signer_nome'] ?? 'Autoridade emissora',
+                'nome' => $dados['signer_nome'] ?? 'Autoridade emissora',
+                'cargo' => $dados['signer_cargo'] ?? 'Secretaria de Educação',
+            ];
+        }
 
-        PocRegistro::salvar('certificado', $pres['titulo'], $codigo, [
-            'presenca_id' => (int) $pres['id'],
-            'evento_id' => $eventoId,
-            'evento' => $pres['payload']['evento'] ?? null,
-            'percentual' => $pct,
-            'codigo' => $codigo,
-            'emitido_em' => now()->toDateTimeString(),
+        $r = CertificadoEmissor::emitir(
+            $evento,
+            $pres,
+            $insc,
+            $signers,
+            $request->boolean('enviar_libresign', true),
+        );
+        if (! $r['ok']) {
+            return back()->with('erro', $r['motivo'] ?? 'Não foi possível emitir.');
+        }
+
+        return redirect('/eventos-formacao/certificados')
+            ->with('ok', 'Certificado '.$r['codigo'].' emitido. Validação: '.$r['url_validacao']);
+    }
+
+    public function emitirCertificadoLote(Request $request): RedirectResponse
+    {
+        $dados = $request->validate([
+            'presenca_ids' => 'required|array|min:1',
+            'presenca_ids.*' => 'integer',
+            'signer_email' => 'nullable|email|max:120',
+            'signer_nome' => 'nullable|string|max:120',
+            'signer_cargo' => 'nullable|string|max:120',
+        ]);
+        $signers = [];
+        if (! empty($dados['signer_email'])) {
+            $signers[] = [
+                'email' => $dados['signer_email'],
+                'displayName' => $dados['signer_nome'] ?? 'Autoridade emissora',
+                'nome' => $dados['signer_nome'] ?? 'Autoridade emissora',
+                'cargo' => $dados['signer_cargo'] ?? 'Secretaria de Educação',
+            ];
+        }
+        $r = CertificadoEmissor::emitirLote($dados['presenca_ids'], $signers, true);
+        $msg = $r['ok'].' certificado(s) emitido(s) em lote.';
+        if ($r['falhas'] !== []) {
+            $msg .= ' Falhas: '.implode('; ', array_slice($r['falhas'], 0, 5));
+        }
+
+        return redirect('/eventos-formacao/certificados')->with($r['ok'] > 0 ? 'ok' : 'erro', $msg);
+    }
+
+    public function baixarCertificadoPdf(Request $request): Response|RedirectResponse
+    {
+        $dados = $request->validate(['certificado_id' => 'required|integer']);
+        $cert = PocRegistro::buscar((int) $dados['certificado_id']);
+        if ($cert === null || $cert['tipo'] !== 'certificado') {
+            return back()->with('erro', 'Certificado não encontrado.');
+        }
+        $texto = (string) ($cert['payload']['texto'] ?? $cert['payload']['codigo'] ?? '');
+        $linhas = array_map(static fn (string $l): array => [$l], preg_split("/\r\n|\n|\r/", $texto) ?: [$texto]);
+
+        return \iEducar\Packages\BuritiExportacaoUnificada\Support\ExportacaoModulo::download(
+            'Certificado '.($cert['payload']['codigo'] ?? $cert['id']),
+            ['Conteúdo'],
+            $linhas,
+            'Eventos e formação',
+            'pdf',
+            'Via '.($cert['payload']['via'] ?? '1').' · '.$cert['titulo'],
+            null,
+            'certificado-'.($cert['payload']['codigo'] ?? $cert['id']),
+        );
+    }
+
+    public function declaracaoPresenca(Request $request): Response|RedirectResponse
+    {
+        $dados = $request->validate(['presenca_id' => 'required|integer']);
+        $pres = PocRegistro::buscar((int) $dados['presenca_id']);
+        if ($pres === null || $pres['tipo'] !== 'presenca') {
+            return back()->with('erro', 'Presença não encontrada.');
+        }
+        $p = $pres['payload'];
+
+        return \iEducar\Packages\BuritiExportacaoUnificada\Support\ExportacaoModulo::download(
+            'Declaração de presença',
+            ['Campo', 'Valor'],
+            [
+                ['Participante', $pres['titulo']],
+                ['Evento', (string) ($p['evento'] ?? '')],
+                ['Frequência', ($p['percentual'] ?? 0).'%'],
+                ['Situação', (string) ($p['situacao'] ?? '')],
+            ],
+            'Eventos e formação',
+            'pdf',
+            null,
+            null,
+            'declaracao-presenca-'.$pres['id'],
+        );
+    }
+
+    public function modelos(): View
+    {
+        $modeloGlobal = null;
+        foreach (PocRegistro::listar('modelo_certificado') as $m) {
+            $modeloGlobal = $m;
+            break;
+        }
+
+        return view('eventos::modelos', [
+            'tags' => CertificadoModelo::tagsDisponiveis(),
+            'padrao' => CertificadoModelo::padrao(),
+            'modelo' => $modeloGlobal,
+            'preview' => CertificadoModelo::renderizar(
+                $modeloGlobal['payload']['texto'] ?? null,
+                [
+                    'nome' => 'Maria Exemplo',
+                    'documento' => '000.000.000-00',
+                    'evento' => 'Formação Continuada',
+                    'programa' => 'Letramento',
+                    'ministrantes' => 'Prof. João',
+                    'carga_horaria' => '8',
+                    'local' => 'SME',
+                    'periodo' => '01/01 a 02/01',
+                    'codigo' => 'CERT-1-1-abcd1234',
+                    'via' => '1',
+                    'url_validacao' => url('/eventos-formacao/portal/validar/CERT-1-1-abcd1234'),
+                    'frequencia' => '100',
+                    'emitido_em' => now()->format('d/m/Y H:i'),
+                    'municipio' => config('legacy.app.entity.name') ?: 'Rede municipal',
+                ]
+            ),
+        ]);
+    }
+
+    public function salvarModelo(Request $request): RedirectResponse
+    {
+        $dados = $request->validate(['texto' => 'required|string|max:8000']);
+        foreach (PocRegistro::listar('modelo_certificado') as $m) {
+            PocRegistro::atualizar((int) $m['id'], ['texto' => $dados['texto']], 'Modelo padrão');
+
+            return redirect('/eventos-formacao/modelos')->with('ok', 'Modelo atualizado.');
+        }
+        PocRegistro::salvar('modelo_certificado', 'Modelo padrão', null, ['texto' => $dados['texto']]);
+
+        return redirect('/eventos-formacao/modelos')->with('ok', 'Modelo salvo.');
+    }
+
+    public function avaliacao(): View
+    {
+        return view('eventos::avaliacao', [
+            'eventos' => PocRegistro::listar('evento'),
+            'inscricoes' => PocRegistro::listar('inscricao'),
+            'perguntas' => AvaliacaoEvento::perguntasPadrao(),
+            'registros' => PocRegistro::listar('avaliacao'),
+        ]);
+    }
+
+    public function salvarAvaliacao(Request $request): RedirectResponse
+    {
+        $dados = $request->validate([
+            'evento_id' => 'required|integer',
+            'inscricao_id' => 'nullable|integer',
+            'papel' => 'nullable|in:participante,palestrante',
+            'respostas' => 'required|array',
+        ]);
+        $perguntas = AvaliacaoEvento::perguntasPadrao();
+        $v = AvaliacaoEvento::validarRespostas($perguntas, $dados['respostas']);
+        if (! $v['ok']) {
+            return back()->with('erro', $v['motivo']);
+        }
+        $evento = PocRegistro::buscar((int) $dados['evento_id']);
+        if ($evento === null || $evento['tipo'] !== 'evento') {
+            return back()->with('erro', 'Evento não encontrado.');
+        }
+        PocRegistro::salvar('avaliacao', $evento['titulo'], $dados['papel'] ?? 'participante', [
+            'evento_id' => (int) $evento['id'],
+            'inscricao_id' => (int) ($dados['inscricao_id'] ?? 0) ?: null,
+            'papel' => $dados['papel'] ?? 'participante',
+            'perguntas' => $perguntas,
+            'respostas' => $dados['respostas'],
+            'respondido_em' => now()->toDateTimeString(),
         ]);
 
-        return redirect('/eventos-formacao/certificados')->with('ok', 'Certificado '.$codigo.' emitido.');
+        return redirect('/eventos-formacao/avaliacao')->with('ok', 'Avaliação registrada.');
+    }
+
+    public function feira(): View
+    {
+        return view('eventos::feira', [
+            'eventos' => PocRegistro::listar('evento'),
+            'registros' => PocRegistro::listar('feira_trabalho'),
+        ]);
+    }
+
+    public function salvarFeira(Request $request): RedirectResponse
+    {
+        $dados = $request->validate([
+            'evento_id' => 'required|integer',
+            'titulo' => 'required|string|max:200',
+            'orientadores' => 'required|string|max:1000',
+            'alunos' => 'required|string|max:1000',
+            'banca' => 'nullable|string|max:1000',
+        ]);
+        $split = static fn (string $s): array => array_values(array_filter(array_map('trim', preg_split('/[,;\n]+/', $s) ?: [])));
+        $m = FeiraTrabalho::montar(
+            $dados['titulo'],
+            (int) $dados['evento_id'],
+            $split($dados['orientadores']),
+            $split($dados['alunos']),
+            $split((string) ($dados['banca'] ?? '')),
+        );
+        if (! $m['ok']) {
+            return back()->with('erro', $m['motivo']);
+        }
+        $evento = PocRegistro::buscar((int) $dados['evento_id']);
+        PocRegistro::salvar('feira_trabalho', $dados['titulo'], $evento['titulo'] ?? null, $m['payload']);
+
+        return redirect('/eventos-formacao/feira')->with('ok', 'Trabalho da feira cadastrado.');
+    }
+
+    public function graficos(Request $request): View
+    {
+        $ano = (int) $request->input('ano', date('Y'));
+        $resumo = CertificacoesResumo::porAno(
+            $ano,
+            PocRegistro::listar('evento'),
+            PocRegistro::listar('inscricao'),
+            PocRegistro::listar('certificado'),
+        );
+
+        return view('eventos::graficos', [
+            'ano' => $ano,
+            'resumo' => $resumo,
+        ]);
+    }
+
+    public function leitor(): View
+    {
+        return view('eventos::leitor', [
+            'eventos' => PocRegistro::listar('evento'),
+            'registros' => PocRegistro::listar('presenca'),
+        ]);
+    }
+
+    public function salvarLeitor(Request $request): RedirectResponse
+    {
+        $dados = $request->validate([
+            'evento_id' => 'required|integer',
+            'codigo' => 'required|string|max:64',
+            'sentido' => 'required|in:entrada,saida',
+        ]);
+        $evento = PocRegistro::buscar((int) $dados['evento_id']);
+        if ($evento === null || $evento['tipo'] !== 'evento') {
+            return back()->with('erro', 'Evento não encontrado.');
+        }
+        $codigo = PresencaCodigoBarras::normalizarCodigo($dados['codigo']);
+        $insc = null;
+        foreach (PocRegistro::listar('inscricao') as $i) {
+            if ((int) ($i['payload']['evento_id'] ?? 0) !== (int) $evento['id']) {
+                continue;
+            }
+            if (PresencaCodigoBarras::casaComInscricao($codigo, $i['payload'], $i['meta'])) {
+                $insc = $i;
+                break;
+            }
+        }
+        if ($insc === null) {
+            return back()->with('erro', 'Nenhuma inscrição corresponde ao código lido.');
+        }
+
+        $entrada = null;
+        $saida = null;
+        $presId = null;
+        foreach (PocRegistro::listar('presenca') as $p) {
+            if ((int) ($p['payload']['inscricao_id'] ?? 0) === (int) $insc['id']) {
+                $presId = (int) $p['id'];
+                $entrada = $p['payload']['entrada'] ?? null;
+                $saida = $p['payload']['saida'] ?? null;
+                break;
+            }
+        }
+        $calc = PresencaCodigoBarras::aplicarLeitura($dados['sentido'], $entrada, $saida);
+        $payload = [
+            'inscricao_id' => (int) $insc['id'],
+            'evento_id' => (int) $evento['id'],
+            'evento' => $evento['titulo'],
+            'percentual' => $calc['percentual'],
+            'situacao' => $calc['situacao'],
+            'entrada' => $calc['entrada'],
+            'saida' => $calc['saida'],
+            'origem' => 'codigo_barras',
+            'ultimo_codigo' => $codigo,
+            'lancado_em' => now()->toDateTimeString(),
+        ];
+        if ($presId !== null) {
+            PocRegistro::atualizar($presId, $payload);
+        } else {
+            PocRegistro::salvar('presenca', $insc['titulo'], $evento['titulo'], $payload);
+        }
+
+        return redirect('/eventos-formacao/leitor')->with(
+            'ok',
+            strtoupper($dados['sentido']).' registrada para '.$insc['titulo'].' ('.$calc['situacao'].', '.$calc['percentual'].'%).'
+        );
     }
 }

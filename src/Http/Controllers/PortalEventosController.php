@@ -2,6 +2,9 @@
 
 namespace iEducar\Packages\BuritiEventosFormacao\Http\Controllers;
 
+use iEducar\Packages\BuritiEventosFormacao\Services\AvaliacaoEvento;
+use iEducar\Packages\BuritiEventosFormacao\Services\CertificadoEmissor;
+use iEducar\Packages\BuritiEventosFormacao\Services\CertificadoNotificacao;
 use iEducar\Packages\BuritiEventosFormacao\Services\CertificadoPresenca;
 use iEducar\Packages\BuritiEventosFormacao\Services\EventoInscricao;
 use iEducar\Packages\BuritiEventosFormacao\Support\EventoPublico;
@@ -280,38 +283,123 @@ class PortalEventosController extends Controller
             return back()->withInput()->with('erro', "Frequência {$pct}% abaixo do mínimo {$min}%.");
         }
 
-        $codigo = CertificadoPresenca::codigo($eventoId, (int) $insc['id']);
-        foreach (PocRegistro::listar('certificado') as $c) {
-            if (($c['payload']['codigo'] ?? '') === $codigo) {
-                return view('eventos::portal.certificado-emitido', [
-                    'evento' => $evento,
-                    'inscricao' => $insc,
-                    'certificado' => $c,
-                    'codigo' => $codigo,
-                    'percentual' => $pct,
-                    'identidade' => Identidade::tokens(),
-                    'municipio' => config('legacy.app.entity.name') ?: 'Rede municipal',
-                ]);
-            }
+        $r = CertificadoEmissor::emitir($evento, $pres, $insc, [], false);
+        if (! $r['ok']) {
+            return back()->withInput()->with('erro', $r['motivo'] ?? 'Não foi possível emitir.');
         }
 
-        $id = PocRegistro::salvar('certificado', $insc['titulo'], $codigo, [
-            'presenca_id' => (int) $pres['id'],
-            'inscricao_id' => (int) $insc['id'],
-            'evento_id' => $eventoId,
-            'evento' => $evento['titulo'],
-            'percentual' => $pct,
-            'codigo' => $codigo,
-            'origem' => 'portal',
-            'emitido_em' => now()->toDateTimeString(),
-        ]);
+        $cert = PocRegistro::buscar((int) $r['certificado_id']);
 
         return view('eventos::portal.certificado-emitido', [
             'evento' => $evento,
             'inscricao' => $insc,
-            'certificado' => PocRegistro::buscar($id),
-            'codigo' => $codigo,
+            'certificado' => $cert,
+            'codigo' => $r['codigo'],
             'percentual' => $pct,
+            'urlValidacao' => $r['url_validacao'] ?? null,
+            'identidade' => Identidade::tokens(),
+            'municipio' => config('legacy.app.entity.name') ?: 'Rede municipal',
+        ]);
+    }
+
+    public function avaliacao(string $token): View|RedirectResponse
+    {
+        $evento = EventoPublico::buscarPorToken($token);
+        if ($evento === null || ! EventoPublico::aceitaExterna($evento)) {
+            return redirect('/eventos-formacao/portal')->with('erro', 'Evento não encontrado.');
+        }
+
+        return view('eventos::portal.avaliacao', [
+            'evento' => $evento,
+            'token' => $token,
+            'perguntas' => AvaliacaoEvento::perguntasPadrao(),
+            'identidade' => Identidade::tokens(),
+            'municipio' => config('legacy.app.entity.name') ?: 'Rede municipal',
+        ]);
+    }
+
+    public function salvarAvaliacao(Request $request, string $token): RedirectResponse
+    {
+        $evento = EventoPublico::buscarPorToken($token);
+        if ($evento === null || ! EventoPublico::aceitaExterna($evento)) {
+            return redirect('/eventos-formacao/portal')->with('erro', 'Evento indisponível.');
+        }
+        $dados = $request->validate([
+            'cpf' => 'required|string|max:14',
+            'papel' => 'nullable|in:participante,palestrante',
+            'respostas' => 'required|array',
+        ]);
+        $v = AvaliacaoEvento::validarRespostas(AvaliacaoEvento::perguntasPadrao(), $dados['respostas']);
+        if (! $v['ok']) {
+            return back()->withInput()->with('erro', $v['motivo']);
+        }
+        $cpf = EventoPublico::limparCpf($dados['cpf']);
+        $insc = null;
+        foreach (PocRegistro::listar('inscricao') as $i) {
+            if ((int) ($i['payload']['evento_id'] ?? 0) !== (int) $evento['id']) {
+                continue;
+            }
+            if (EventoPublico::limparCpf($i['payload']['cpf'] ?? '') === $cpf) {
+                $insc = $i;
+                break;
+            }
+        }
+        if ($insc === null) {
+            return back()->withInput()->with('erro', 'Inscrição não encontrada para este CPF.');
+        }
+        PocRegistro::salvar('avaliacao', $evento['titulo'], $dados['papel'] ?? 'participante', [
+            'evento_id' => (int) $evento['id'],
+            'inscricao_id' => (int) $insc['id'],
+            'papel' => $dados['papel'] ?? 'participante',
+            'cpf' => $cpf,
+            'perguntas' => AvaliacaoEvento::perguntasPadrao(),
+            'respostas' => $dados['respostas'],
+            'respondido_em' => now()->toDateTimeString(),
+            'origem' => 'portal',
+        ]);
+
+        return redirect(EventoPublico::urlCertificado($evento) ?? '/eventos-formacao/portal')
+            ->with('ok', 'Avaliação enviada. Você já pode solicitar o certificado (se elegível).');
+    }
+
+    public function validar(?string $codigo = null): View
+    {
+        $codigo = trim((string) ($codigo ?? request('codigo', '')));
+        $cert = $codigo !== '' ? CertificadoEmissor::buscarPorCodigo($codigo) : null;
+
+        return view('eventos::portal.validar', [
+            'codigo' => $codigo,
+            'certificado' => $cert,
+            'valido' => $cert !== null,
+            'identidade' => Identidade::tokens(),
+            'municipio' => config('legacy.app.entity.name') ?: 'Rede municipal',
+        ]);
+    }
+
+    public function meusCertificados(): View
+    {
+        return view('eventos::portal.meus-certificados', [
+            'certificados' => [],
+            'notificacoes' => [],
+            'cpf' => '',
+            'identidade' => Identidade::tokens(),
+            'municipio' => config('legacy.app.entity.name') ?: 'Rede municipal',
+        ]);
+    }
+
+    public function meusCertificadosBuscar(Request $request): View
+    {
+        $dados = $request->validate(['cpf' => 'required|string|max:14']);
+        $cpf = EventoPublico::limparCpf($dados['cpf']);
+        $certs = array_values(array_filter(
+            PocRegistro::listar('certificado'),
+            static fn (array $c): bool => EventoPublico::limparCpf($c['payload']['cpf'] ?? $c['payload']['documento'] ?? '') === $cpf
+        ));
+
+        return view('eventos::portal.meus-certificados', [
+            'certificados' => $certs,
+            'notificacoes' => CertificadoNotificacao::porCpf($cpf),
+            'cpf' => $cpf,
             'identidade' => Identidade::tokens(),
             'municipio' => config('legacy.app.entity.name') ?: 'Rede municipal',
         ]);

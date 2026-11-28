@@ -22,9 +22,12 @@
         <select name="status">
             <option value="rascunho">Rascunho</option>
             <option value="aberto" selected>Aberto para inscrição</option>
-            <option value="encerrado">Encerrado</option>
+            <option value="encerrado">Encerrado / concluído</option>
         </select>
     </label>
+    <label class="col-wide">Programa (no certificado) <input name="programa" maxlength="500" placeholder="Ex.: Letramento digital"></label>
+    <label class="col-wide">Ministrante(s) <input name="ministrantes" maxlength="500" placeholder="Nomes separados por vírgula"></label>
+    <label class="col-wide">Programação <textarea name="programacao" rows="3" maxlength="2000"></textarea></label>
     @if($portalOk)
         <label class="col-wide" style="display:flex;align-items:flex-start;gap:10px;font-weight:700;color:var(--tinta)">
             <input type="checkbox" name="inscricao_externa" value="1" checked style="margin-top:3px">
@@ -46,7 +49,19 @@
     @endif
     <label class="col-wide" style="display:flex;align-items:flex-start;gap:10px;font-weight:700;color:var(--tinta)">
         <input type="checkbox" name="certificado" value="1" checked style="margin-top:3px">
-        <span>Emite certificado (frequência mínima definida na configuração do módulo)</span>
+        <span>Emite certificado (frequência mínima na config do módulo)</span>
+    </label>
+    <label class="col-wide" style="display:flex;align-items:flex-start;gap:10px;font-weight:700;color:var(--tinta)">
+        <input type="checkbox" name="certificado_exige_conclusao" value="1" checked style="margin-top:3px">
+        <span>Exige evento encerrado para liberar certificado</span>
+    </label>
+    <label class="col-wide" style="display:flex;align-items:flex-start;gap:10px;font-weight:700;color:var(--tinta)">
+        <input type="checkbox" name="certificado_exige_avaliacao" value="1" checked style="margin-top:3px">
+        <span>Exige questionário de avaliação</span>
+    </label>
+    <label class="col-wide" style="display:flex;align-items:flex-start;gap:10px;font-weight:700;color:var(--tinta)">
+        <input type="checkbox" name="notificar_comunidade" value="1" style="margin-top:3px">
+        <span>Notificar comunidade escolar sobre este evento</span>
     </label>
     <div class="acoes"><button class="botao" type="submit">Salvar evento</button></div>
 </form>
