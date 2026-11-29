@@ -56,6 +56,27 @@ class EventosFormacaoServiceProvider extends ServiceProvider
             'cor' => Identidade::COR,
             'periodo' => 'Sob evento aberto',
             'regra' => 'Público externo · sem conta i-Educar',
+            'contador' => static function (): ?array {
+                try {
+                    if (! class_exists(\iEducar\Packages\BuritiEventosFormacao\Support\PocRegistro::class)
+                        || ! class_exists(\iEducar\Packages\BuritiEventosFormacao\Support\EventoPublico::class)) {
+                        return null;
+                    }
+                    $n = 0;
+                    foreach (\iEducar\Packages\BuritiEventosFormacao\Support\PocRegistro::listar('evento') as $evento) {
+                        if (\iEducar\Packages\BuritiEventosFormacao\Support\EventoPublico::inscricoesAbertas($evento)) {
+                            $n++;
+                        }
+                    }
+
+                    return [
+                        'valor' => $n,
+                        'rotulo' => $n === 1 ? 'inscrição aberta' : 'inscrições abertas',
+                    ];
+                } catch (\Throwable) {
+                    return null;
+                }
+            },
         ]);
 
         if ($this->app->runningInConsole()) {
