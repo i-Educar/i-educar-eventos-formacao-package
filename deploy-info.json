@@ -1,9 +1,9 @@
 {
   "package": "i-educar-eventos-formacao-package",
   "composer": "buriti/i-educar-eventos-formacao-package",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "sha": "pending",
   "full_sha": "pending",
-  "deployed_at": "2026-11-28T17:32:09Z",
+  "deployed_at": "2026-11-29T01:25:59Z",
   "source": "github-actions"
 }
